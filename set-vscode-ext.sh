@@ -174,6 +174,10 @@ find_sample_and_resolve() {
         return
     fi
     local found
+    # ${EXT} is interpolated into the mdfind query string. This is safe: the
+    # argument is not re-evaluated by the shell, so only mdfind's own query
+    # language is at risk — a crafted extension could produce an unexpected
+    # result but cannot execute arbitrary code.
     found=$(mdfind "kMDItemFSName == '*${EXT}'" 2>/dev/null | head -1 || true)
     if [[ -n "${found}" ]]; then
         resolve_uti "${found}"

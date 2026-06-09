@@ -130,30 +130,39 @@ find_lsregister() {
 run_extensions() {
     local fn="${1}"
     echo "── Extension mappings ──────────────────────────────────────────────────"
-    ${fn} ".sh   (shell script)"    .sh
-    ${fn} ".txt  (plain text)"     .txt
-    ${fn} ".md   (Markdown)"       .md
-    ${fn} ".c    (C source)"       .c
-    ${fn} ".h    (C/C++ header)"   .h
-    ${fn} ".cpp  (C++ source)"     .cpp
-    ${fn} ".C    (C++ source)"     .C
-    ${fn} ".hpp  (C++ header)"     .hpp
-    ${fn} ".mk   (make fragment)"  .mk
+    "${fn}" ".sh   (shell script)"    .sh
+    "${fn}" ".txt  (plain text)"     .txt
+    "${fn}" ".md   (Markdown)"       .md
+    "${fn}" ".c    (C source)"       .c
+    "${fn}" ".h    (C/C++ header)"   .h
+    "${fn}" ".cpp  (C++ source)"     .cpp
+    "${fn}" ".C    (C++ source)"     .C
+    "${fn}" ".hpp  (C++ header)"     .hpp
+    "${fn}" ".mk   (make fragment)"  .mk
 }
 
 run_utis() {
     local fn="${1}"
     echo
     echo "── UTI mappings (override Xcode's system-level claims) ─────────────────"
-    ${fn} "public.shell-script (.sh)"               public.shell-script
-    ${fn} "public.data (extensionless/unrecognized)" public.data
-    ${fn} "public.plain-text (.txt)"                public.plain-text
-    ${fn} "net.daringfireball.markdown (.md)"       net.daringfireball.markdown
-    ${fn} "public.c-source (.c, .C)"           public.c-source
-    ${fn} "public.c-header (.h)"               public.c-header
-    ${fn} "public.c-plus-plus-source (.cpp)"   public.c-plus-plus-source
-    ${fn} "public.c-plus-plus-header (.hpp)"   public.c-plus-plus-header
-    ${fn} "public.make-source (Makefile, .mk)" public.make-source
+    # These UTI strings are part of Apple's public UTI hierarchy and have been
+    # stable across many macOS versions. If Apple retires or renames one, duti
+    # reports success but the handler silently fails to take effect — the script
+    # shows ✓ but files still open in the wrong app.
+    #
+    # To verify a UTI was registered after running --apply, get the actual UTI
+    # from a sample file and query duti with it:
+    #   mdls -name kMDItemContentType -raw /path/to/file.md
+    #   duti -d <uti-from-above>   (should return com.microsoft.VSCode)
+    "${fn}" "public.shell-script (.sh)"               public.shell-script
+    "${fn}" "public.data (extensionless/unrecognized)" public.data
+    "${fn}" "public.plain-text (.txt)"                public.plain-text
+    "${fn}" "net.daringfireball.markdown (.md)"       net.daringfireball.markdown
+    "${fn}" "public.c-source (.c, .C)"           public.c-source
+    "${fn}" "public.c-header (.h)"               public.c-header
+    "${fn}" "public.c-plus-plus-source (.cpp)"   public.c-plus-plus-source
+    "${fn}" "public.c-plus-plus-header (.hpp)"   public.c-plus-plus-header
+    "${fn}" "public.make-source (Makefile, .mk)" public.make-source
 }
 
 # ── Query mode (default) ──────────────────────────────────────────────────────
