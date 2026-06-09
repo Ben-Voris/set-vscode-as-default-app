@@ -19,7 +19,6 @@ then flushes the Launch Services cache so the change takes effect immediately.
 
 | Extension / filename                    | UTI                              |
 |-----------------------------------------|----------------------------------|
-| extension-less / unrecognized           | `public.data`                    |
 | `.sh`                                   | `public.shell-script`            |
 | `.txt`                                  | `public.plain-text`              |
 | `.md`                                   | `net.daringfireball.markdown`    |
@@ -38,6 +37,43 @@ The extensions beyond the primary ones are uncommon but real:
   and is uncommon on macOS.
 - **`Makefile`** (no extension) is identified through the `public.make-source`
   UTI, which macOS maps to that exact filename.
+
+## Extension-less files
+
+macOS assigns the UTI `public.data` to files it cannot otherwise identify —
+including most extension-less files. VS Code's `Info.plist` does not declare
+support for `public.data`, so Launch Services rejects any attempt to register
+VS Code as its handler (error -50).
+
+The workaround is **VSCodeOpener.app**, a minimal stub app included in this
+repo. It declares `public.data` in its own `Info.plist`, satisfying Launch
+Services. When macOS opens a file through it, the stub immediately passes the
+file to VS Code and exits. The stub has `LSUIElement = true` so it never
+appears in the Dock.
+
+### Setup
+
+1. Copy the stub to `/Applications`:
+
+   ```shell
+   cp -r VSCodeOpener.app /Applications/
+   ```
+
+2. macOS may show a one-time "Apple cannot verify this app" warning the first
+   time the stub runs. Allow it in **System Settings → Privacy & Security**,
+   or avoid the prompt entirely by self-signing before copying:
+
+   ```shell
+   codesign --deep --force --sign - VSCodeOpener.app
+   cp -r VSCodeOpener.app /Applications/
+   ```
+
+3. Run `set-vscode-defaults.sh --apply` as usual. It detects VSCodeOpener in
+   `/Applications`, registers it with Launch Services, and sets it as the
+   handler for `public.data`.
+
+If VSCodeOpener is not in `/Applications`, the extension-less section is skipped
+and all other types are registered normally.
 
 ## How macOS identifies file types without an extension
 
@@ -191,9 +227,12 @@ them. Fixing either requires one of:
 ## What `--apply` does
 
 1. Calls `duti -s com.microsoft.VSCode <key> all` for each extension and UTI.
-2. Locates `lsregister` at runtime and runs it with `-r -domain local -domain system -domain user`
+2. If `VSCodeOpener.app` is present in `/Applications`, registers it with Launch
+   Services and calls `duti -s com.local.vscode-opener public.data all` to handle
+   extension-less files.
+3. Locates `lsregister` at runtime and runs it with `-r -domain local -domain system -domain user`
    to rebuild the Launch Services database, clearing any cached Xcode registrations.
-3. Restarts Finder so "Open With" context menus reflect the new defaults.
+4. Restarts Finder so "Open With" context menus reflect the new defaults.
 
 ### About `lsregister`
 
@@ -211,7 +250,101 @@ by the time `lsregister` runs. Skipping the flush means Finder's "Open With" men
 not immediately reflect the changes — but the registrations are in place and take full
 effect the next time you log out and back in.
 
+## Versioning
+
+The version number must be kept in sync across four files:
+
+| File | Where |
+| ---- | ----- |
+| `set-vscode-defaults.sh` | `VERSION=` near the top |
+| `set-vscode-ext.sh` | `VERSION=` near the top |
+| `VSCodeOpener.app/Contents/MacOS/VSCodeOpener` | version comment in script |
+| `VSCodeOpener.app/Contents/Info.plist` | `CFBundleVersion` and `CFBundleShortVersionString` |
+
+`VSCodeOpener.app` is a stub launcher described in
+[Extension-less files](#extension-less-files).
+
+`set-vscode-defaults.sh` has a comment next to its `VERSION=` line listing the
+other three locations as a reminder.
+
+### Check that all files agree
+
+```bash
+grep -Eoh '[0-9]+\.[0-9]+\.[0-9]+' \
+    set-vscode-defaults.sh \
+    set-vscode-ext.sh \
+    VSCodeOpener.app/Contents/MacOS/VSCodeOpener \
+    VSCodeOpener.app/Contents/Info.plist | sort -u
+```
+
+One line of output means all files agree. More than one means they have drifted.
+
+### Update all files at once
+
+BSD sed (macOS) and GNU sed (e.g. MacPorts) use different syntax for in-place
+editing. If you are not sure which `sed` your shell is using, run:
+
+```bash
+sed --version
+```
+
+GNU sed prints a block beginning with `sed (GNU sed)`. BSD sed rejects the
+flag with `sed: illegal option -- -`.
+
+**BSD sed** — requires the backup suffix as a separate argument after `-i`;
+an empty string means edit in-place with no backup:
+
+```bash
+OLD="1.1.0" NEW="1.2.0"
+/usr/bin/sed -i '' "s/${OLD}/${NEW}/g" \
+    set-vscode-defaults.sh \
+    set-vscode-ext.sh \
+    VSCodeOpener.app/Contents/MacOS/VSCodeOpener \
+    VSCodeOpener.app/Contents/Info.plist
+```
+
+**GNU sed** — `-i` alone means in-place with no backup; passing `''` as a
+separate argument causes GNU sed to treat it as a filename, which fails:
+
+```bash
+OLD="1.1.0" NEW="1.2.0"
+gsed -i "s/${OLD}/${NEW}/g" \
+    set-vscode-defaults.sh \
+    set-vscode-ext.sh \
+    VSCodeOpener.app/Contents/MacOS/VSCodeOpener \
+    VSCodeOpener.app/Contents/Info.plist
+```
+
+**Auto-detect** — if you are not sure which `sed` is active, this detects it
+at runtime:
+
+```bash
+OLD="1.1.0" NEW="1.2.0"
+FILES=(set-vscode-defaults.sh set-vscode-ext.sh \
+    VSCodeOpener.app/Contents/MacOS/VSCodeOpener \
+    VSCodeOpener.app/Contents/Info.plist)
+if sed --version 2>/dev/null | grep -q "GNU"; then
+    sed -i "s/${OLD}/${NEW}/g" "${FILES[@]}"
+else
+    sed -i '' "s/${OLD}/${NEW}/g" "${FILES[@]}"
+fi
+```
+
+Run the check command after any of the above to verify.
+
 ## Change log
+
+### v1.1.0
+
+- Added `VSCodeOpener.app`, a minimal stub app that declares `public.data`
+  support and passes files straight to VS Code. This enables extension-less
+  files to open in VS Code — previously impossible because VS Code's own
+  `Info.plist` does not declare `public.data`, causing Launch Services to
+  reject the handler registration.
+- `set-vscode-defaults.sh` now detects `VSCodeOpener.app` in `/Applications`
+  and registers it as the `public.data` handler when running `--apply`.
+  If the stub is absent the section is skipped and all other types are
+  registered normally.
 
 ### v1.0.1
 

@@ -3,7 +3,7 @@
 #
 # Shows or sets VS Code as the default opener for:
 #   *.sh  *.txt  *.md  *.c  *.h  *.cpp  *.C  *.hpp  *.mk  Makefile
-#   and any file macOS classifies as public.data (extensionless/unrecognized)
+#   and extensionless files (via VSCodeOpener.app — see README)
 #
 # Without --apply: prints the current default handler for each type and exits.
 # With    --apply: registers VS Code by BOTH extension and UTI, then flushes
@@ -18,8 +18,14 @@
 
 set -euo pipefail
 
-VERSION="1.0.1"
+VERSION="1.1.0"
+# When bumping the version, update it in all four places:
+#   set-vscode-ext.sh                              VERSION=
+#   VSCodeOpener.app/Contents/MacOS/VSCodeOpener   version comment
+#   VSCodeOpener.app/Contents/Info.plist           CFBundleVersion + CFBundleShortVersionString
 BUNDLE_ID="com.microsoft.VSCode"
+OPENER_BUNDLE_ID="com.local.vscode-opener"
+OPENER_APP="/Applications/VSCodeOpener.app"
 
 APPLY=false
 
@@ -33,11 +39,10 @@ Usage: $(basename "${0}") [--apply] [-h|--help] [--version]
 
 Shows or sets Visual Studio Code (${BUNDLE_ID}) as the default
 handler for these file types:
-  .sh .txt .md .c .h .cpp .C .hpp .mk  Makefile  and any file macOS
-  classifies as public.data (extensionless or unrecognized format)
+  .sh .txt .md .c .h .cpp .C .hpp .mk  Makefile
+  and extensionless files via VSCodeOpener.app (see README)
 
 Note: each UTI may also cover uncommon legacy extensions (e.g. .cp, .mak).
-  public.data is the catch-all for files with no extension and no known type.
 See the README for details.
 
 Without --apply   Print the current default handler for each type and exit.
@@ -125,6 +130,49 @@ find_lsregister() {
         -name lsregister -type f 2>/dev/null | head -1
 }
 
+# show_extensionless / set_extensionless — handle public.data (extensionless
+# files) via VSCodeOpener.app. VS Code's Info.plist does not declare public.data
+# support, so duti cannot register VS Code directly for this UTI. VSCodeOpener
+# is a minimal stub app in this repo that declares public.data and passes
+# opened files straight to VS Code. See the README for setup instructions.
+show_extensionless() {
+    local current indicator
+    echo
+    echo "── Extensionless files (via VSCodeOpener) ──────────────────────────────"
+    if [[ ! -d "${OPENER_APP}" ]]; then
+        echo "  (VSCodeOpener.app not found in /Applications — see README)"
+        return
+    fi
+    current=$(duti -d public.data 2>/dev/null || true)
+    [[ -z "${current}" ]] && current="(unknown)"
+    if [[ "${current}" == "${OPENER_BUNDLE_ID}" ]]; then
+        indicator="✓"
+    else
+        indicator=" "
+    fi
+    printf "  %s %-40s %s\n" "${indicator}" "public.data (extensionless/unrecognized)" "${current}"
+}
+
+set_extensionless() {
+    echo
+    echo "── Extensionless files (via VSCodeOpener) ──────────────────────────────"
+    if [[ ! -d "${OPENER_APP}" ]]; then
+        echo "  (VSCodeOpener.app not found in /Applications — skipped; see README)"
+        return
+    fi
+    # Register VSCodeOpener with Launch Services before calling duti, in case
+    # macOS has not yet indexed it since installation.
+    if [[ -n "${LSREGISTER}" && -x "${LSREGISTER}" ]]; then
+        "${LSREGISTER}" "${OPENER_APP}" 2>/dev/null || true
+    fi
+    printf "  %-40s" "public.data (extensionless/unrecognized)"
+    if duti -s "${OPENER_BUNDLE_ID}" public.data all 2>/dev/null; then
+        echo "✓"; (( PASS++ )) || true
+    else
+        echo "✗  (failed)"; (( FAIL++ )) || true
+    fi
+}
+
 # ── Type lists ────────────────────────────────────────────────────────────────
 
 run_extensions() {
@@ -155,7 +203,6 @@ run_utis() {
     #   mdls -name kMDItemContentType -raw /path/to/file.md
     #   duti -d <uti-from-above>   (should return com.microsoft.VSCode)
     "${fn}" "public.shell-script (.sh)"               public.shell-script
-    "${fn}" "public.data (extensionless/unrecognized)" public.data
     "${fn}" "public.plain-text (.txt)"                public.plain-text
     "${fn}" "net.daringfireball.markdown (.md)"       net.daringfireball.markdown
     "${fn}" "public.c-source (.c, .C)"           public.c-source
@@ -174,11 +221,14 @@ if ! ${APPLY}; then
     echo
     run_extensions show_handler
     run_utis show_handler
+    show_extensionless
     echo
     exit 0
 fi
 
 # ── Apply mode ────────────────────────────────────────────────────────────────
+
+LSREGISTER=$(find_lsregister)
 
 echo
 echo "Target: Visual Studio Code (${BUNDLE_ID})"
@@ -186,6 +236,7 @@ echo
 
 run_extensions set_handler
 run_utis set_handler
+set_extensionless
 
 # ── Flush Launch Services database ───────────────────────────────────────────
 
@@ -194,9 +245,10 @@ echo "── Flushing Launch Services database ───────────
 if [[ -x "${LSREGISTER}" ]]; then
     "${LSREGISTER}" -r -domain local -domain system -domain user \
         && echo "  ✓  Launch Services database rebuilt" \
-        || echo "  ✗  lsregister failed (non-fatal; try logging out/in)"
+        || echo "  ✗  lsregister failed — handlers were registered; log out/in to refresh Finder's Open With menus"
 else
-    echo "  ✗  lsregister not found at expected path (non-fatal)"
+    echo "  ✗  lsregister not found — handlers were registered but Finder's Open With menus"
+    echo "     won't reflect the changes until you log out and back in"
 fi
 
 # ── Restart Finder so Open With menus reflect the new defaults ───────────────

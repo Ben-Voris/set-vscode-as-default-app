@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>VSCodeOpener</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.local.vscode-opener</string>
+    <key>CFBundleName</key>
+    <string>VS Code Opener</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <!-- Version must match set-vscode-defaults.sh, set-vscode-ext.sh, and
+         the comment in Contents/MacOS/VSCodeOpener. See README § Versioning. -->
+    <key>CFBundleVersion</key>
+    <string>1.1.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.1.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>All Files</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.data</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>
