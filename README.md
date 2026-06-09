@@ -191,9 +191,25 @@ them. Fixing either requires one of:
 ## What `--apply` does
 
 1. Calls `duti -s com.microsoft.VSCode <key> all` for each extension and UTI.
-2. Runs `lsregister -r` to rebuild the Launch Services database,
-   clearing any cached Xcode registrations.
+2. Locates `lsregister` at runtime and runs it with `-r -domain local -domain system -domain user`
+   to rebuild the Launch Services database, clearing any cached Xcode registrations.
 3. Restarts Finder so "Open With" context menus reflect the new defaults.
+
+### About `lsregister`
+
+`lsregister` is a private Apple command-line tool embedded inside the CoreServices
+framework. It manages the Launch Services database — the system table macOS consults
+when deciding which application opens a given file type.
+
+The scripts locate it at runtime by searching inside the CoreServices framework tree.
+Apple has moved the binary between macOS versions, so the path is not hardcoded.
+`lsregister` is not on `PATH` and is not a public API.
+
+**If `lsregister` cannot be found or fails**, the scripts report this and continue.
+This is non-fatal because the `duti` registrations in step 1 are already saved to disk
+by the time `lsregister` runs. Skipping the flush means Finder's "Open With" menus may
+not immediately reflect the changes — but the registrations are in place and take full
+effect the next time you log out and back in.
 
 ## Change log
 

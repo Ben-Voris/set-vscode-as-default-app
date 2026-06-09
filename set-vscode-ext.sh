@@ -26,8 +26,6 @@ set -euo pipefail
 
 VERSION="1.0.0"
 BUNDLE_ID="com.microsoft.VSCode"
-LSREGISTER="/System/Library/Frameworks/CoreServices.framework/\
-Frameworks/LaunchServices.framework/Support/lsregister"
 
 APPLY=false
 EXT=""
@@ -125,6 +123,29 @@ if [[ -n "${SAMPLE}" && ! -f "${SAMPLE}" ]]; then
     exit 1
 fi
 
+# ── Helpers ──────────────────────────────────────────────────────────────────
+
+# find_lsregister — locate lsregister dynamically rather than hardcoding its
+# path. Apple has moved this private binary between macOS versions, so we
+# search for it rather than assume a fixed location.
+#
+# Not finding it is non-fatal: the script's primary work — registering the
+# handler via duti — has already completed before this is ever called.
+# Skipping the flush means Finder's Open With menus won't update immediately,
+# but the registration is saved and takes effect after a log out/in.
+#
+# An empty result is unexpected on a normal macOS install, but is handled
+# safely: the [[ -x ]] guard in the flush block simply skips the call.
+find_lsregister() {
+    local path
+    # Check PATH first in case Apple ever ships it there
+    path=$(command -v lsregister 2>/dev/null) && { echo "${path}"; return; }
+    # Fall back to searching inside CoreServices — where it has always lived;
+    # the directory is small so find completes quickly
+    find /System/Library/Frameworks/CoreServices.framework \
+        -name lsregister -type f 2>/dev/null | head -1
+}
+
 # ── UTI resolution ────────────────────────────────────────────────────────────
 #
 # duti can set a handler by extension directly only when the extension has a
@@ -219,14 +240,17 @@ fi
 
 # ── Flush Launch Services database ───────────────────────────────────────────
 
+LSREGISTER=$(find_lsregister)
+
 echo
 echo "── Flushing Launch Services database ───────────────────────────────────"
 if [[ -x "${LSREGISTER}" ]]; then
     "${LSREGISTER}" -r -domain local -domain system -domain user \
         && echo "  ✓  Launch Services database rebuilt" \
-        || echo "  ✗  lsregister failed (non-fatal; try logging out/in)"
+        || echo "  ✗  lsregister failed — handler was registered; log out/in to refresh Finder's Open With menus"
 else
-    echo "  ✗  lsregister not found at expected path (non-fatal)"
+    echo "  ✗  lsregister not found — handler was registered but Finder's Open With menus"
+    echo "     won't reflect the change until you log out and back in"
 fi
 
 # ── Restart Finder so Open With menus reflect the new default ────────────────
