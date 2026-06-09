@@ -213,6 +213,19 @@ effect the next time you log out and back in.
 
 ## Change log
 
+### v1.0.1
+
+- `lsregister` is now located at runtime by searching the CoreServices
+  framework tree rather than using a hardcoded path, which has changed
+  between macOS versions. Failure to find it remains non-fatal.
+- VS Code preflight check now falls back to `/Applications/Visual Studio
+  Code.app` if Spotlight hasn't indexed it yet.
+- UTI list in `set-vscode-defaults.sh` now documents the silent failure
+  mode and how to verify registration with `mdls` and `duti -d`.
+- `${fn}` quoted in indirect function calls in `set-vscode-defaults.sh`.
+- `${EXT}` interpolation into the `mdfind` query in `set-vscode-ext.sh`
+  now has a comment explaining why it is safe.
+
 ### v1.0.0
 
 - `set-vscode-defaults.sh`: registers VS Code as the default handler for
