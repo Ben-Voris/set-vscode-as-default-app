@@ -112,10 +112,15 @@ if ! command -v duti &>/dev/null; then
     exit 1
 fi
 
+# Spotlight may not find the bundle ID if indexing is disabled, a volume is
+# excluded, or a fresh install hasn't been indexed yet. Fall back to the
+# standard install location before giving up.
 if ! mdfind "kMDItemCFBundleIdentifier == '${BUNDLE_ID}'" \
         2>/dev/null | grep -q .; then
-    echo "Error: VS Code (${BUNDLE_ID}) not found via Spotlight." >&2
-    exit 1
+    if [[ ! -d "/Applications/Visual Studio Code.app" ]]; then
+        echo "Error: VS Code (${BUNDLE_ID}) not found." >&2
+        exit 1
+    fi
 fi
 
 if [[ -n "${SAMPLE}" && ! -f "${SAMPLE}" ]]; then

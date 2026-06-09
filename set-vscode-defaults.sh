@@ -67,10 +67,15 @@ if ! command -v duti &>/dev/null; then
     exit 1
 fi
 
+# Spotlight may not find the bundle ID if indexing is disabled, a volume is
+# excluded, or a fresh install hasn't been indexed yet. Fall back to the
+# standard install location before giving up.
 if ! mdfind "kMDItemCFBundleIdentifier == '${BUNDLE_ID}'" \
         2>/dev/null | grep -q .; then
-    echo "Error: VS Code (${BUNDLE_ID}) not found via Spotlight." >&2
-    exit 1
+    if [[ ! -d "/Applications/Visual Studio Code.app" ]]; then
+        echo "Error: VS Code (${BUNDLE_ID}) not found." >&2
+        exit 1
+    fi
 fi
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -175,17 +180,14 @@ run_utis set_handler
 
 # ── Flush Launch Services database ───────────────────────────────────────────
 
-LSREGISTER=$(find_lsregister)
-
 echo
 echo "── Flushing Launch Services database ───────────────────────────────────"
 if [[ -x "${LSREGISTER}" ]]; then
     "${LSREGISTER}" -r -domain local -domain system -domain user \
         && echo "  ✓  Launch Services database rebuilt" \
-        || echo "  ✗  lsregister failed — handlers were registered; log out/in to refresh Finder's Open With menus"
+        || echo "  ✗  lsregister failed (non-fatal; try logging out/in)"
 else
-    echo "  ✗  lsregister not found — handlers were registered but Finder's Open With menus"
-    echo "     won't reflect the changes until you log out and back in"
+    echo "  ✗  lsregister not found at expected path (non-fatal)"
 fi
 
 # ── Restart Finder so Open With menus reflect the new defaults ───────────────
