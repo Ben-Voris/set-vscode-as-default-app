@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-# VSCodeOpener — stub launcher that passes files to VS Code.
-# Version: 1.1.0  (all arguments are forwarded; no --version flag is supported)
-open -a "Visual Studio Code" "$@"

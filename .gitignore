@@ -1,0 +1,8 @@
+# macOS metadata
+.DS_Store
+
+# Code signature directory created by codesign; recipients re-sign themselves
+_CodeSignature/
+
+# Compiled binary — built from VSCodeOpener.c by Makefile or deploy.sh
+VSCodeOpener.app/Contents/MacOS/VSCodeOpener

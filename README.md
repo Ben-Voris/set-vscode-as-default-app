@@ -51,7 +51,17 @@ Services. When macOS opens a file through it, the stub immediately passes the
 file to VS Code and exits. The stub has `LSUIElement = true` so it never
 appears in the Dock.
 
+The stub's executable (`VSCodeOpener.app/Contents/MacOS/VSCodeOpener`) is a
+compiled C binary built from `VSCodeOpener.c`. A shell-script executable was
+tried first, but macOS sets a `launch-disabled` flag on app bundles whose
+executable is a shell script, which prevents Launch Services from honoring the
+handler registration. A compiled binary does not trigger this restriction.
+`deploy.sh` compiles the binary automatically before signing and installing.
+
 ### Setup
+
+`deploy.sh` handles all of the steps below automatically (see
+[Deploy](#deploy)). To install manually:
 
 1. Copy the stub to `/Applications`:
 
@@ -74,6 +84,27 @@ appears in the Dock.
 
 If VSCodeOpener is not in `/Applications`, the extension-less section is skipped
 and all other types are registered normally.
+
+### Re-signing after updates
+
+Re-signing is only needed when files *inside* `VSCodeOpener.app/Contents/`
+change — the stub script (`Contents/MacOS/VSCodeOpener`) or the plist
+(`Contents/Info.plist`). **Every version bump touches `Info.plist`**, so
+re-signing is required after every version bump.
+
+`deploy.sh` handles re-signing automatically — after committing and bumping
+the version, just run `./deploy.sh`. To re-sign without re-applying handler
+registrations:
+
+```shell
+./deploy.sh --no-apply
+```
+
+Changes to `set-vscode-defaults.sh` or `set-vscode-ext.sh` do not touch the
+app bundle, so no re-signing is needed for those.
+
+`_CodeSignature/` is listed in `.gitignore`; the signature is a local artifact
+and is not committed to the repository.
 
 ## How macOS identifies file types without an extension
 
@@ -139,11 +170,94 @@ near the top of either script.
 
 ## Deploy
 
-Copy both scripts to `~/bin/` so they are available on your PATH:
+`deploy.sh` handles the full installation in one step: signs
+`VSCodeOpener.app`, copies it to `/Applications/`, copies both scripts to
+`~/bin/`, and runs `set-vscode-defaults.sh --apply`:
+
+```shell
+./deploy.sh
+```
+
+`~/bin/` is created automatically if it does not exist. If it is not on your
+`PATH`, a warning is printed and the scripts are installed anyway.
+
+Pass `--no-apply` to install files without changing any handler registrations:
+
+```shell
+./deploy.sh --no-apply
+```
+
+`deploy.sh` checks that all five versioned files agree on the version number
+before installing anything, so a forgotten version bump is caught early.
+
+### Example output
+
+A successful `./deploy.sh` run produces output like this:
+
+```text
+── Signing VSCodeOpener.app ─────────────────────────────────────────────
+VSCodeOpener.app: replacing existing signature
+  ✓  Signed (ad-hoc)
+
+── Installing VSCodeOpener.app → /Applications/ ─────────────────────────
+  ✓  Copied to /Applications/
+
+── Installing scripts → ~/bin/ ──────────────────────────────────────────
+  ✓  set-vscode-defaults.sh
+  ✓  set-vscode-ext.sh
+
+
+Target: Visual Studio Code (com.microsoft.VSCode)
+
+── Extension mappings ───────────────────────────────────────────────────
+  .sh   (shell script)                    ✓
+  .txt  (plain text)                      ✓
+  .md   (Markdown)                        ✓
+  .c    (C source)                        ✓
+  .h    (C/C++ header)                    ✓
+  .cpp  (C++ source)                      ✓
+  .C    (C++ source)                      ✓
+  .hpp  (C++ header)                      ✓
+  .mk   (make fragment)                   ✓
+
+── UTI mappings (override Xcode's system-level claims) ──────────────────
+  public.shell-script (.sh)               ✓
+  public.plain-text (.txt)                ✓
+  net.daringfireball.markdown (.md)       ✓
+  public.c-source (.c, .C)                ✓
+  public.c-header (.h)                    ✓
+  public.c-plus-plus-source (.cpp)        ✓
+  public.c-plus-plus-header (.hpp)        ✓
+  public.make-source (Makefile, .mk)      ✓
+
+── Flushing Launch Services database ────────────────────────────────────
+  ✓  Launch Services database rebuilt
+
+── Extensionless files (via VSCodeOpener) ───────────────────────────────
+  public.data (extensionless/unrecognized)✓
+
+── Relaunching Finder ───────────────────────────────────────────────────
+  ✓  Finder restarted
+
+Result: 18 succeeded, 0 failed.
+
+Done.
+```
+
+"VSCodeOpener.app: replacing existing signature" is normal `codesign` output
+when an existing signature is being replaced. It is not an error.
+
+### Manual install
+
+To install pieces individually without `deploy.sh`, copy the scripts to
+`~/bin/`:
 
 ```shell
 cp set-vscode-defaults.sh set-vscode-ext.sh ~/bin/
 ```
+
+For `VSCodeOpener.app`, follow the steps in
+[Extension-less files](#extension-less-files).
 
 ## Usage: `set-vscode-defaults.sh`
 
@@ -250,22 +364,74 @@ by the time `lsregister` runs. Skipping the flush means Finder's "Open With" men
 not immediately reflect the changes — but the registrations are in place and take full
 effect the next time you log out and back in.
 
+## If you're new to Apple development
+
+`VSCodeOpener.c` uses two Apple C frameworks that have no direct Linux
+equivalents. This section is a quick orientation.
+
+### CoreFoundation
+
+CoreFoundation is Apple's C-level framework for fundamental data types:
+strings, arrays, dictionaries, dates, and so on. It predates Objective-C
+Foundation and is a plain C API, which is why it can be used in
+`VSCodeOpener.c` without pulling in Objective-C or Swift.
+
+The key mental model:
+
+- Every CoreFoundation type is a pointer (`CFStringRef`, `CFDictionaryRef`,
+  `CFArrayRef`, …). The `Ref` suffix is Apple's convention for a pointer to
+  a reference-counted heap object — analogous to a pointer to a
+  reference-counted struct in C.
+- Memory is managed with `CFRetain` and `CFRelease`. `CFRelease` is
+  roughly analogous to `free`, but for reference-counted objects. Functions
+  whose names include `Create` or `Copy` return an object you own and must
+  release. Functions whose names include `Get` return an object you do not
+  own and must not release.
+- `CFSTR("some string")` is a macro that creates a `CFStringRef` constant
+  at compile time with no heap allocation. It is the CoreFoundation
+  equivalent of a `const char *` string literal.
+- `kCFAllocatorDefault` is the standard heap allocator, passed to creation
+  functions that need one.
+
+Apple's [CoreFoundation documentation](https://developer.apple.com/documentation/corefoundation)
+covers all of the CF types used here.
+
+### Property lists
+
+A property list (plist) is Apple's general-purpose serialization format,
+roughly analogous to JSON. It can represent dictionaries, arrays, strings,
+numbers, booleans, and raw data, all arbitrarily nested. Plists can be
+stored as XML or as a compact binary format; the LaunchServices preferences
+file (`com.apple.launchservices.secure.plist`) uses the binary format.
+
+`VSCodeOpener --register` reads that plist into a `CFMutableDictionaryRef`
+(the top-level object in the file), updates the `LSHandlers` array inside
+it, and writes the modified dictionary back to disk as binary plist.
+
+Apple's [CFPropertyList documentation](https://developer.apple.com/documentation/corefoundation/cfpropertylist)
+covers the serialization API used in `VSCodeOpener.c`.
+
 ## Versioning
 
-The version number must be kept in sync across four files:
+The version number must be kept in sync across these files:
 
 | File | Where |
 | ---- | ----- |
 | `set-vscode-defaults.sh` | `VERSION=` near the top |
 | `set-vscode-ext.sh` | `VERSION=` near the top |
-| `VSCodeOpener.app/Contents/MacOS/VSCodeOpener` | version comment in script |
+| `deploy.sh` | `VERSION=` near the top |
+| `VSCodeOpener.c` | `VERSION` define near the top |
 | `VSCodeOpener.app/Contents/Info.plist` | `CFBundleVersion` and `CFBundleShortVersionString` |
 
 `VSCodeOpener.app` is a stub launcher described in
 [Extension-less files](#extension-less-files).
 
 `set-vscode-defaults.sh` has a comment next to its `VERSION=` line listing the
-other three locations as a reminder.
+other locations as a reminder.
+
+Because `Info.plist` is one of these files, **every version bump requires
+re-signing and redeploying VSCodeOpener.app**. See
+[Re-signing after updates](#re-signing-after-updates).
 
 ### Check that all files agree
 
@@ -273,7 +439,8 @@ other three locations as a reminder.
 grep -Eoh '[0-9]+\.[0-9]+\.[0-9]+' \
     set-vscode-defaults.sh \
     set-vscode-ext.sh \
-    VSCodeOpener.app/Contents/MacOS/VSCodeOpener \
+    deploy.sh \
+    VSCodeOpener.c \
     VSCodeOpener.app/Contents/Info.plist | sort -u
 ```
 
@@ -299,7 +466,8 @@ OLD="1.1.0" NEW="1.2.0"
 /usr/bin/sed -i '' "s/${OLD}/${NEW}/g" \
     set-vscode-defaults.sh \
     set-vscode-ext.sh \
-    VSCodeOpener.app/Contents/MacOS/VSCodeOpener \
+    deploy.sh \
+    VSCodeOpener.c \
     VSCodeOpener.app/Contents/Info.plist
 ```
 
@@ -311,7 +479,8 @@ OLD="1.1.0" NEW="1.2.0"
 gsed -i "s/${OLD}/${NEW}/g" \
     set-vscode-defaults.sh \
     set-vscode-ext.sh \
-    VSCodeOpener.app/Contents/MacOS/VSCodeOpener \
+    deploy.sh \
+    VSCodeOpener.c \
     VSCodeOpener.app/Contents/Info.plist
 ```
 
@@ -320,8 +489,8 @@ at runtime:
 
 ```bash
 OLD="1.1.0" NEW="1.2.0"
-FILES=(set-vscode-defaults.sh set-vscode-ext.sh \
-    VSCodeOpener.app/Contents/MacOS/VSCodeOpener \
+FILES=(set-vscode-defaults.sh set-vscode-ext.sh deploy.sh \
+    VSCodeOpener.c \
     VSCodeOpener.app/Contents/Info.plist)
 if sed --version 2>/dev/null | grep -q "GNU"; then
     sed -i "s/${OLD}/${NEW}/g" "${FILES[@]}"

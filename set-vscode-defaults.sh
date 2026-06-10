@@ -19,15 +19,17 @@
 set -euo pipefail
 
 VERSION="1.1.0"
-# When bumping the version, update it in all four places:
+# When bumping the version, update it in all five places:
 #   set-vscode-ext.sh                              VERSION=
-#   VSCodeOpener.app/Contents/MacOS/VSCodeOpener   version comment
+#   deploy.sh                                      VERSION=
+#   VSCodeOpener.c                                 VERSION define
 #   VSCodeOpener.app/Contents/Info.plist           CFBundleVersion + CFBundleShortVersionString
 BUNDLE_ID="com.microsoft.VSCode"
 OPENER_BUNDLE_ID="com.local.vscode-opener"
 OPENER_APP="/Applications/VSCodeOpener.app"
 
 APPLY=false
+DEBUG=false
 
 # ── Help ─────────────────────────────────────────────────────────────────────
 
@@ -35,7 +37,7 @@ usage() {
     cat <<EOF
 $(basename "${0}") ${VERSION}
 
-Usage: $(basename "${0}") [--apply] [-h|--help] [--version]
+Usage: $(basename "${0}") [--apply] [--debug] [-h|--help] [--version]
 
 Shows or sets Visual Studio Code (${BUNDLE_ID}) as the default
 handler for these file types:
@@ -47,6 +49,7 @@ See the README for details.
 
 Without --apply   Print the current default handler for each type and exit.
   --apply         Register VS Code as the handler and flush Launch Services.
+  --debug         Print diagnostic output to help troubleshoot failures.
   -h, --help      Print this message and exit.
   --version       Print version and exit.
 
@@ -59,6 +62,7 @@ EOF
 for arg in "$@"; do
     case "${arg}" in
         --apply)    APPLY=true ;;
+        --debug)    DEBUG=true ;;
         --version)  echo "$(basename "${0}") ${VERSION}"; exit 0 ;;
         -h|--help)  usage; exit 0 ;;
         *) echo "Unknown option: ${arg}" >&2; echo >&2; usage >&2; exit 1 ;;
@@ -160,37 +164,75 @@ set_extensionless() {
         echo "  (VSCodeOpener.app not found in /Applications — skipped; see README)"
         return
     fi
-    # Register VSCodeOpener with Launch Services before calling duti, in case
-    # macOS has not yet indexed it since installation.
+    # The full lsregister -r flush (run just before this function) rescans all
+    # of /Applications, but the rebuilt database may not be immediately queryable.
+    # Registering the app individually here gives the database a final nudge so
+    # duti can find it (error -50 means LS doesn't yet know the app handles this
+    # UTI).
     if [[ -n "${LSREGISTER}" && -x "${LSREGISTER}" ]]; then
-        "${LSREGISTER}" "${OPENER_APP}" 2>/dev/null || true
+        if ${DEBUG}; then
+            echo "  [debug] lsregister: ${LSREGISTER}"
+            local lsreg_out
+            lsreg_out=$("${LSREGISTER}" "${OPENER_APP}" 2>&1) || true
+            echo "  [debug] lsregister <app>: ${lsreg_out:-(no output)}"
+            echo "  [debug] lsregister -dump | grep VSCodeOpener:"
+            local dump_out
+            dump_out=$("${LSREGISTER}" -dump 2>/dev/null \
+                | grep -iEA 30 "(vscode-opener|VSCodeOpener)" | head -80) || true
+            if [[ -n "${dump_out}" ]]; then
+                echo "${dump_out}" | sed 's/^/    /'
+            else
+                echo "    (not found)"
+            fi
+        else
+            "${LSREGISTER}" "${OPENER_APP}" 2>/dev/null || true
+        fi
+    elif ${DEBUG}; then
+        echo "  [debug] lsregister: not found"
     fi
+    # duti's LSSetDefaultRoleHandlerForContentType call is rejected on macOS 12+
+    # when the caller is a third-party process registering a different app.
+    # VSCodeOpener self-registers by calling the same API from its own process.
+    local opener_bin="${OPENER_APP}/Contents/MacOS/VSCodeOpener"
     printf "  %-40s" "public.data (extensionless/unrecognized)"
-    if duti -s "${OPENER_BUNDLE_ID}" public.data all 2>/dev/null; then
-        echo "✓"; (( PASS++ )) || true
+    if ${DEBUG}; then
+        local reg_out reg_ok
+        reg_ok=false
+        reg_out=$("${opener_bin}" --register 2>&1) && reg_ok=true || true
+        if ${reg_ok}; then
+            echo "✓"; (( PASS++ )) || true
+        else
+            echo "✗  (failed)"
+            echo "  [debug] --register: ${reg_out}"
+            (( FAIL++ )) || true
+        fi
     else
-        echo "✗  (failed)"; (( FAIL++ )) || true
+        if "${opener_bin}" --register >/dev/null 2>&1; then
+            echo "✓"; (( PASS++ )) || true
+        else
+            echo "✗  (failed)"; (( FAIL++ )) || true
+        fi
     fi
 }
 
 # ── Type lists ────────────────────────────────────────────────────────────────
 
 run_extensions() {
-    local fn="${1}"
+    local per_mapping_action="${1}"
     echo "── Extension mappings ──────────────────────────────────────────────────"
-    "${fn}" ".sh   (shell script)"    .sh
-    "${fn}" ".txt  (plain text)"     .txt
-    "${fn}" ".md   (Markdown)"       .md
-    "${fn}" ".c    (C source)"       .c
-    "${fn}" ".h    (C/C++ header)"   .h
-    "${fn}" ".cpp  (C++ source)"     .cpp
-    "${fn}" ".C    (C++ source)"     .C
-    "${fn}" ".hpp  (C++ header)"     .hpp
-    "${fn}" ".mk   (make fragment)"  .mk
+    "${per_mapping_action}" ".sh   (shell script)"    .sh
+    "${per_mapping_action}" ".txt  (plain text)"     .txt
+    "${per_mapping_action}" ".md   (Markdown)"       .md
+    "${per_mapping_action}" ".c    (C source)"       .c
+    "${per_mapping_action}" ".h    (C/C++ header)"   .h
+    "${per_mapping_action}" ".cpp  (C++ source)"     .cpp
+    "${per_mapping_action}" ".C    (C++ source)"     .C
+    "${per_mapping_action}" ".hpp  (C++ header)"     .hpp
+    "${per_mapping_action}" ".mk   (make fragment)"  .mk
 }
 
 run_utis() {
-    local fn="${1}"
+    local per_mapping_action="${1}"
     echo
     echo "── UTI mappings (override Xcode's system-level claims) ─────────────────"
     # These UTI strings are part of Apple's public UTI hierarchy and have been
@@ -202,14 +244,14 @@ run_utis() {
     # from a sample file and query duti with it:
     #   mdls -name kMDItemContentType -raw /path/to/file.md
     #   duti -d <uti-from-above>   (should return com.microsoft.VSCode)
-    "${fn}" "public.shell-script (.sh)"               public.shell-script
-    "${fn}" "public.plain-text (.txt)"                public.plain-text
-    "${fn}" "net.daringfireball.markdown (.md)"       net.daringfireball.markdown
-    "${fn}" "public.c-source (.c, .C)"           public.c-source
-    "${fn}" "public.c-header (.h)"               public.c-header
-    "${fn}" "public.c-plus-plus-source (.cpp)"   public.c-plus-plus-source
-    "${fn}" "public.c-plus-plus-header (.hpp)"   public.c-plus-plus-header
-    "${fn}" "public.make-source (Makefile, .mk)" public.make-source
+    "${per_mapping_action}" "public.shell-script (.sh)"               public.shell-script
+    "${per_mapping_action}" "public.plain-text (.txt)"                public.plain-text
+    "${per_mapping_action}" "net.daringfireball.markdown (.md)"       net.daringfireball.markdown
+    "${per_mapping_action}" "public.c-source (.c, .C)"           public.c-source
+    "${per_mapping_action}" "public.c-header (.h)"               public.c-header
+    "${per_mapping_action}" "public.c-plus-plus-source (.cpp)"   public.c-plus-plus-source
+    "${per_mapping_action}" "public.c-plus-plus-header (.hpp)"   public.c-plus-plus-header
+    "${per_mapping_action}" "public.make-source (Makefile, .mk)" public.make-source
 }
 
 # ── Query mode (default) ──────────────────────────────────────────────────────
@@ -236,9 +278,17 @@ echo
 
 run_extensions set_handler
 run_utis set_handler
+
+# set_extensionless writes the public.data handler directly to the LS
+# preferences plist.  That write must happen before the lsregister flush
+# so the full database rebuild (-kill -r) picks up the new plist entry.
 set_extensionless
 
 # ── Flush Launch Services database ───────────────────────────────────────────
+# -kill destroys the existing database so the rebuild reads all user
+# handler preferences (including the public.data entry just written)
+# from scratch.  Without -kill, the cached handler for public.data may
+# survive the rebuild unchanged.
 
 echo
 echo "── Flushing Launch Services database ───────────────────────────────────"
